@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../domain/contact.dart';
 import 'book.dart';
+import 'preferences.dart';
 
 const ink = Color(0xff162342),
     blue = Color(0xff414bcc),
@@ -10,10 +11,19 @@ const ink = Color(0xff162342),
 
 class Orbit extends StatelessWidget {
   final DirectoryRepository repo;
-  Orbit(this.repo, {super.key});
+  final ThemeMode initialTheme;
+  final Future<void> Function(ThemeMode)? saveTheme;
+  Orbit(
+    this.repo, {
+    super.key,
+    this.initialTheme = ThemeMode.system,
+    this.saveTheme,
+  });
   final router = GoRouter(
     routes: [
       GoRoute(path: '/', builder: (_, _) => const Home()),
+      GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
+      GoRoute(path: '/sync', builder: (_, _) => const SyncPage()),
       GoRoute(path: '/new', builder: (_, _) => const Editor()),
       GoRoute(
         path: '/edit',
@@ -26,35 +36,66 @@ class Orbit extends StatelessWidget {
     ],
   );
   @override
-  Widget build(BuildContext context) => BlocProvider(
-    create: (_) => Book(repo),
-    child: MaterialApp.router(
-      debugShowCheckedModeBanner: false,
-      routerConfig: router,
-      title: 'Orbit',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: blue,
-          primary: blue,
-          onSurface: ink,
-        ),
-        scaffoldBackgroundColor: const Color(0xfff5f6fc),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xfff5f6fc),
-          foregroundColor: ink,
-          centerTitle: false,
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(
-            borderSide: BorderSide.none,
-            borderRadius: BorderRadius.circular(16),
-          ),
-        ),
+  Widget build(BuildContext context) => MultiBlocProvider(
+    providers: [
+      BlocProvider(create: (_) => Book(repo)),
+      BlocProvider(
+        create: (_) => Appearance(initialTheme, saveTheme ?? (_) async {}),
       ),
+    ],
+    child: BlocBuilder<Appearance, ThemeMode>(
+      builder:
+          (context, mode) => MaterialApp.router(
+            debugShowCheckedModeBanner: false,
+            routerConfig: router,
+            title: 'Orbit',
+            theme: orbitTheme(Brightness.light),
+            darkTheme: orbitTheme(Brightness.dark),
+            themeMode: mode,
+          ),
     ),
   );
+}
+
+Color syncColor(BuildContext context, Entry e) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  return e.attempts > 0
+      ? (dark ? const Color(0xffffb4ab) : const Color(0xffb3261e))
+      : e.action == null
+      ? (dark ? const Color(0xff7de1c4) : green)
+      : (dark ? const Color(0xffffcf83) : const Color(0xff83550b));
+}
+
+class SyncStatus extends StatelessWidget {
+  final Entry entry;
+  const SyncStatus(this.entry, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final color = syncColor(context, entry);
+    return Chip(
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      side: BorderSide.none,
+      backgroundColor: color.withValues(alpha: .11),
+      avatar: Icon(
+        entry.attempts > 0
+            ? Icons.error_outline
+            : entry.action == null
+            ? Icons.check_circle_outline
+            : Icons.schedule,
+        size: 14,
+        color: color,
+      ),
+      label: Text(
+        entry.status,
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
 }
 
 class Portrait extends StatelessWidget {
@@ -94,17 +135,30 @@ class Portrait extends StatelessWidget {
   }
 }
 
-class Home extends StatelessWidget {
+class Home extends StatefulWidget {
   const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  final search = TextEditingController();
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => BlocBuilder<Book, ViewState>(
     builder: (context, s) {
       final b = context.read<Book>();
       final empty = s.rows.isEmpty;
+      final colors = Theme.of(context).colorScheme;
       return Scaffold(
         floatingActionButton: FloatingActionButton(
-          backgroundColor: blue,
-          foregroundColor: Colors.white,
+          backgroundColor: colors.primary,
+          foregroundColor: colors.onPrimary,
           tooltip: 'Add contact',
           onPressed: () => context.push('/new'),
           child: const Icon(Icons.add),
@@ -135,14 +189,14 @@ class Home extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.hub_outlined, color: blue),
+                            Icon(Icons.hub_outlined, color: colors.primary),
                             const SizedBox(width: 8),
-                            const Expanded(
+                            Expanded(
                               child: Text(
                                 'ORBIT',
                                 style: TextStyle(
                                   letterSpacing: 3,
-                                  color: blue,
+                                  color: colors.primary,
                                   fontWeight: FontWeight.w900,
                                 ),
                               ),
@@ -151,10 +205,22 @@ class Home extends StatelessWidget {
                               child: Text(
                                 s.online ? 'Online' : 'Offline',
                                 style: TextStyle(
-                                  color: s.online ? green : Colors.brown,
+                                  color: syncColor(
+                                    context,
+                                    Entry(
+                                      const Contact('', '', '', ''),
+                                      action:
+                                          s.online ? null : ActionType.update,
+                                    ),
+                                  ),
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
+                            ),
+                            IconButton(
+                              tooltip: 'Settings',
+                              onPressed: () => context.push('/settings'),
+                              icon: const Icon(Icons.settings_outlined),
                             ),
                           ],
                         ),
@@ -169,10 +235,81 @@ class Home extends StatelessWidget {
                         ),
                         const SizedBox(height: 14),
                         TextField(
-                          onChanged: b.search,
-                          decoration: const InputDecoration(
-                            prefixIcon: Icon(Icons.search),
+                          controller: search,
+                          onChanged: (value) {
+                            b.search(value);
+                            setState(() {});
+                          },
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.search),
                             hintText: 'Search name or email',
+                            suffixIcon:
+                                search.text.isEmpty
+                                    ? null
+                                    : IconButton(
+                                      tooltip: 'Clear search',
+                                      onPressed: () {
+                                        search.clear();
+                                        b.search('');
+                                        setState(() {});
+                                      },
+                                      icon: const Icon(Icons.close),
+                                    ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => context.push('/sync'),
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: colors.primaryContainer,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  s.online
+                                      ? Icons.cloud_done_outlined
+                                      : Icons.cloud_off_outlined,
+                                  color: colors.onPrimaryContainer,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        s.online
+                                            ? (s.pending == 0
+                                                ? 'All changes synced'
+                                                : 'Changes queued')
+                                            : 'Working offline',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: colors.onPrimaryContainer,
+                                        ),
+                                      ),
+                                      Text(
+                                        s.pending == 0
+                                            ? 'Contacts saved on this device'
+                                            : '${s.pending} awaiting sync · ${s.failed} failed',
+                                        style: TextStyle(
+                                          color: colors.onPrimaryContainer,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right,
+                                  color: colors.onPrimaryContainer,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         Padding(
@@ -182,9 +319,30 @@ class Home extends StatelessWidget {
                             children: [
                               Text(
                                 '${s.rows.length} on device${s.pending > 0 ? "   |   ${s.pending} queued" : ""}',
-                                style: const TextStyle(
-                                  color: Color(0xff525d79),
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
                                 ),
+                              ),
+                              PopupMenuButton<ContactSort>(
+                                tooltip: 'Sort contacts',
+                                icon: const Icon(Icons.sort),
+                                initialValue: b.sort,
+                                onSelected: b.chooseSort,
+                                itemBuilder:
+                                    (_) => const [
+                                      PopupMenuItem(
+                                        value: ContactSort.name,
+                                        child: Text('Name A–Z'),
+                                      ),
+                                      PopupMenuItem(
+                                        value: ContactSort.reverseName,
+                                        child: Text('Name Z–A'),
+                                      ),
+                                      PopupMenuItem(
+                                        value: ContactSort.city,
+                                        child: Text('City'),
+                                      ),
+                                    ],
                               ),
                               if (s.failed > 0)
                                 TextButton(
@@ -224,7 +382,7 @@ class Home extends StatelessWidget {
                                           ? Icons.person_search
                                           : Icons.cloud_off_outlined,
                                       size: 52,
-                                      color: blue,
+                                      color: colors.primary,
                                     ),
                                     const SizedBox(height: 12),
                                     Text(
@@ -253,7 +411,6 @@ class Home extends StatelessWidget {
                   }
                   final e = s.rows[i - 1], c = e.person;
                   return Card(
-                    color: Colors.white,
                     elevation: 0,
                     margin: const EdgeInsets.only(bottom: 10),
                     clipBehavior: Clip.antiAlias,
@@ -283,23 +440,11 @@ class Home extends StatelessWidget {
                                       value.isEmpty ? '—' : value,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Color(0xff56617b),
+                                      style: TextStyle(
+                                        color: colors.onSurfaceVariant,
                                       ),
                                     ),
-                                  Text(
-                                    e.status,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color:
-                                          e.attempts > 0
-                                              ? Colors.red.shade800
-                                              : e.action == null
-                                              ? green
-                                              : Colors.brown,
-                                    ),
-                                  ),
+                                  SyncStatus(e),
                                 ],
                               ),
                             ),
@@ -359,7 +504,7 @@ class Details extends StatelessWidget {
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.headlineSmall,
             ),
-            Text(e.status, textAlign: TextAlign.center),
+            Center(child: SyncStatus(e)),
             const SizedBox(height: 24),
             for (final pair
                 in {
@@ -374,7 +519,9 @@ class Details extends StatelessWidget {
                 subtitle: SelectableText(pair.value.isEmpty ? '—' : pair.value),
               ),
             TextButton.icon(
-              style: TextButton.styleFrom(foregroundColor: Colors.red.shade800),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
               icon: const Icon(Icons.delete_outline),
               label: const Text('Delete contact'),
               onPressed: () async {
@@ -398,8 +545,18 @@ class Details extends StatelessWidget {
                       ),
                 );
                 if (yes == true) {
-                  await repo.remove(id);
-                  if (context.mounted) context.pop();
+                  try {
+                    await repo.remove(id);
+                    if (context.mounted) context.pop();
+                  } catch (_) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not delete. Try again.'),
+                        ),
+                      );
+                    }
+                  }
                 }
               },
             ),
@@ -490,5 +647,184 @@ class _EditorState extends State<Editor> {
         ],
       ),
     ),
+  );
+}
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Settings')),
+    body: BlocBuilder<Appearance, ThemeMode>(
+      builder:
+          (context, mode) => ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Text('Appearance', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Card(
+                child: Column(
+                  children: [
+                    for (final option in ThemeMode.values)
+                      RadioListTile<ThemeMode>(
+                        value: option,
+                        groupValue: mode,
+                        onChanged: (value) async {
+                          if (value == null) return;
+                          try {
+                            await context.read<Appearance>().choose(value);
+                          } catch (_) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Could not save theme preference.',
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        title: Text(switch (option) {
+                          ThemeMode.system => 'System default',
+                          ThemeMode.light => 'Light',
+                          ThemeMode.dark => 'Dark',
+                        }),
+                        secondary: Icon(switch (option) {
+                          ThemeMode.system => Icons.settings_brightness,
+                          ThemeMode.light => Icons.light_mode_outlined,
+                          ThemeMode.dark => Icons.dark_mode_outlined,
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+              Text(
+                'Data & sync',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.sync),
+                  title: const Text('Sync center'),
+                  subtitle: const Text('Review pending changes'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/sync'),
+                ),
+              ),
+              const SizedBox(height: 24),
+              const ListTile(
+                leading: Icon(Icons.info_outline),
+                title: Text('Orbit Contacts'),
+                subtitle: Text('Version 1.1.0 · Offline-first directory'),
+              ),
+            ],
+          ),
+    ),
+  );
+}
+
+class SyncPage extends StatelessWidget {
+  const SyncPage({super.key});
+  @override
+  Widget build(BuildContext context) => BlocBuilder<Book, ViewState>(
+    builder: (context, s) {
+      final book = context.read<Book>();
+      final queue = book.repo.all.where((e) => e.action != null).toList();
+      final colors = Theme.of(context).colorScheme;
+      return Scaffold(
+        appBar: AppBar(title: const Text('Sync center')),
+        body: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      s.online
+                          ? Icons.cloud_done_outlined
+                          : Icons.cloud_off_outlined,
+                      size: 36,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      s.online ? 'Connected' : 'Offline',
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Text('${queue.length} queued · ${s.failed} failed'),
+                    const SizedBox(height: 8),
+                    Text(
+                      s.online
+                          ? 'Changes sync automatically. Retry failed changes at any time.'
+                          : 'Changes are saved safely and will sync when you reconnect.',
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed:
+                          s.online && queue.isNotEmpty ? book.retry : null,
+                      icon: const Icon(Icons.sync),
+                      label: const Text('Sync now'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Pending changes',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            if (queue.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 32),
+                child: Center(
+                  child: Text('No pending changes. You’re all caught up.'),
+                ),
+              ),
+            for (final entry in queue)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        entry.deleted
+                            ? Icons.delete_outline
+                            : Icons.person_outline,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              entry.person.display,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              '${entry.action!.name.toUpperCase()}${entry.attempts > 0 ? " · ${entry.attempts} attempts" : ""}',
+                            ),
+                            SyncStatus(entry),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    },
   );
 }

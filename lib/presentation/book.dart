@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../domain/contact.dart';
 
+enum ContactSort { name, reverseName, city }
+
 class ViewState {
   final List<Entry> rows;
   final bool online, busy, more, error;
@@ -22,6 +24,12 @@ class Book extends Cubit<ViewState> {
   late final StreamSubscription<void> _subscription;
   Timer? _timer;
   String query = '';
+  ContactSort sort = ContactSort.name;
+  void chooseSort(ContactSort value) {
+    sort = value;
+    _publish();
+  }
+
   int _generation = 0, _skip = 0;
   bool busy = false, more = true, error = false;
   Book(this.repo)
@@ -54,11 +62,22 @@ class Book extends Cubit<ViewState> {
                   ].any((v) => v.toLowerCase().contains(query.toLowerCase())),
             )
             .toList();
-    rows.sort(
-      (a, b) => a.person.display.toLowerCase().compareTo(
+    rows.sort((a, b) {
+      final name = a.person.display.toLowerCase().compareTo(
         b.person.display.toLowerCase(),
-      ),
-    );
+      );
+      if (sort == ContactSort.reverseName) return -name;
+      if (sort == ContactSort.city) {
+        if (a.person.city.isEmpty != b.person.city.isEmpty) {
+          return a.person.city.isEmpty ? 1 : -1;
+        }
+        final city = a.person.city.toLowerCase().compareTo(
+          b.person.city.toLowerCase(),
+        );
+        if (city != 0) return city;
+      }
+      return name;
+    });
     emit(
       ViewState(
         rows,
@@ -102,7 +121,7 @@ class Book extends Cubit<ViewState> {
     _publish();
     try {
       final result = await repo.fetch(query, _skip);
-      if (ticket != _generation) return;
+      if (isClosed || ticket != _generation) return;
       more = result;
       _skip += 20;
     } catch (_) {
@@ -123,6 +142,7 @@ class Book extends Cubit<ViewState> {
   @override
   Future<void> close() {
     _timer?.cancel();
+    _generation++;
     _subscription.cancel();
     return super.close();
   }
