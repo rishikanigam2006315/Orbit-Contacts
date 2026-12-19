@@ -2,7 +2,18 @@
 
 Browse a directory, search by name or email, and maintain contacts without a connection. The Android app talks to DummyJSON. No API key or configuration is required.
 
-[Watch the 72-second GIF](Orbit-Demo.gif) · Captured from Flutter widget frames with a real temporary Hive box, sample data and simulated connectivity and server acknowledgements. The GIF is a stepped walkthrough. Production uses the HTTP adapter and device connectivity stream.
+[Watch the 80-second GIF](Orbit-Demo.gif) · Captured from Flutter widget frames with a real temporary Hive box, sample data and simulated connectivity and server acknowledgements. The GIF is a stepped walkthrough. Production uses the HTTP adapter and device connectivity stream.
+
+## Screens & features
+
+| Light | Dark | Sync center |
+| --- | --- | --- |
+| ![Light directory](docs/light.png) | ![Dark directory](docs/dark.png) | ![Sync center](docs/sync.png) |
+
+- Light, dark and system appearance with a persisted selection in a dedicated Hive preferences box.
+- Local sorting by name (A–Z / Z–A) and city, with unknown cities last.
+- Clearable search, a connectivity summary, and status chips. The Sync Center exposes all pending actions, including deleted contacts, failure counts, and manual retry.
+- Custom launcher icon and small-screen / large-text widget check.
 
 ## Run and verify
 
@@ -13,14 +24,14 @@ flutter pub get
 flutter run
 ```
 
-Run all tests from the root with **flutter test --coverage**. The seven tests exercise a temporary on-disk database, a fake remote, HTTP MockClient and the real editor widget. Measured LCOV line coverage was 104/111 data lines (94%) and 61/61 domain lines (100%). This excludes presentation and Android integration.
+Run all tests from the root with **flutter test --coverage**. The eleven tests exercise a temporary on-disk database, a fake remote, HTTP MockClient and the real editor widget. Measured LCOV line coverage was 104/111 data lines (94%) and 61/61 domain lines (100%). This excludes presentation and Android integration.
 
 ```sh
 flutter analyze
 flutter build apk --debug
 ```
 
-APK output is at `build/app/outputs/flutter-apk/app-debug.apk`. The GitHub Actions workflow runs analysis, tests and a debug build, then uploads an artifact. The Android build and live device networking have not been verified locally.
+APK output is at `build/app/outputs/flutter-apk/app-debug.apk`. The GitHub Actions workflow runs analysis, tests and a debug build, then uploads an artifact. A signed arm64 debug APK was packaged locally using the Flutter debug bundle and Android SDK tools. Its signature and archive were verified; the standard Gradle build and device runtime have not been verified locally.
 
 ## Design
 
@@ -51,4 +62,4 @@ DummyJSON simulates mutations. Orbit retains acknowledged local overrides, inclu
 
 Try an empty offline launch, add and edit a contact, then reconnect. One pending row should become synced. Open a server contact, delete it offline and refresh after reconnecting. It should remain absent. Search while offline only covers previously cached pages. If a page fails, retry resumes that offset.
 
-Sync runs while the app is active or on next launch. There is no background service, encrypted database, account integration, persistent theme toggle or cross-device reconciliation. Filtering and sorting scan the local cache, suitable for this sample size. Photos are optional and may fall back to initials offline. The demo uses fixtures, so live service availability and Android-specific plugin behavior require a device check.
+Sync runs while the app is active or on next launch. There is no background service, encrypted database, account integration or cross-device reconciliation. Filtering and sorting scan the local cache, suitable for this sample size. Photos are optional and may fall back to initials offline. The demo uses fixtures, so live service availability and Android-specific plugin behavior require a device check.
